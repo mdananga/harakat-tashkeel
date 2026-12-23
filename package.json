@@ -1,7 +1,7 @@
 {
   "name": "harakat-tashkeel",
-  "version": "1.0.0",
-  "description": "Bilingual (EN/ID) Arabic diacritizer and automatic harakat web app combining offline Mishkal with token-saving Hybrid BYOK AI word repair.",
+  "version": "1.1.0",
+  "description": "Bilingual (EN/ID) Arabic diacritizer and automatic harakat web app combining offline Ichkil ONNX with token-saving Hybrid BYOK AI word repair.",
   "keywords": [
     "arabic",
     "harakat",
@@ -9,7 +9,8 @@
     "diacritizer",
     "diacritization",
     "vowelizer",
-    "mishkal",
+    "ichkil",
+    "onnx",
     "pemberi-harakat",
     "harakat-otomatis",
     "arabic-nlp",
@@ -31,6 +32,7 @@
   },
   "dependencies": {
     "docx": "^9.16.0",
+    "ichkil": "^1.1.0",
     "mammoth": "^1.13.0",
     "pdf-parse": "^2.4.5"
   }

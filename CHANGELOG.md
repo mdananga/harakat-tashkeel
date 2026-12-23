@@ -2,6 +2,25 @@
 
 All notable changes to Harakat Tashkeel are documented in this file.
 
+## [1.1.0] - 2026-12-23
+
+### Changed
+- Replaced the legacy Mishkal v0.5 (2013) rule-based engine with **[Ichkil](https://github.com/Ichkil/ichkil-js)** (`ichkil@^1.1.0`, ONNX `v0.3.0`, MIT) powered by `onnxruntime-node@1.19.2`.
+- Removed `mishkal-engine/` (`mishkal-webserver.exe`, port 8080, Python subprocess fallback) and `Mishkal-Tashkeel.bat`. The portable Windows launcher is now **`Harakat-Tashkeel.bat`**.
+- Upgraded **Hybrid AI Repair (`needsAiRepair`)** with real per-word neural confidence from Ichkil softmax logits (calibrated threshold: `0.75`), catching low-confidence predictions, typos, and OCR errors while producing 0 false positives on clean classical/greeting/news sentences.
+- Upgraded interactive word suggestions to real top-K neural alternatives (including pairwise top-2 combinations such as `وَجِدَ` → `وَجَدَ`).
+- Implemented all four processing modes (`Tashkeel2`, `ReduceTashkeel`, `StripHarakat`, `Normalize`) natively in Node.js.
+- Removed the redundant Mushaf ID completion checkbox because Ichkil natively outputs full harakat.
+- Updated `THIRD_PARTY_NOTICES.md`, bilingual EN/ID UI labels, and refreshed documentation screenshots.
+- Local-first model loading from `models/` (override via `ICHKIL_MODEL_DIR`) with automatic fallback to Ichkil's `resolveModel()` cache download when running from source.
+
+### Fixed
+- Fixed `stripLastMarkFromWord()` so final harakat are removed even when punctuation is attached (for example `الْحَكِيمُ:` → `الْحَكِيم:`).
+- Fixed all 5 classical prose diacritization errors seen with Mishkal v0.5 (`قَالَ الْحَكِيمُ: اعْمَلْ لِدُنْيَاكَ كَأَنَّكَ تَعِيشُ أَبَدًا، وَاعْمَلْ لِآخِرَتِكَ كَأَنَّكَ تَمُوتُ غَدًا.`).
+
+### Added
+- Dashed amber underline (`.word-token.low-conf`) and confidence readout in the word popover for low-confidence words (`< 75%`).
+
 ## [1.0.0] - 2026-12-23
 
 ### Added

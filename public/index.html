@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Harakat Tashkeel: Arabic Diacritizer &amp; Pemberi Harakat</title>
-  <meta name="description" content="Add Arabic harakat (tashkeel / diacritics) automatically offline with Mishkal or online with your own AI API. Aplikasi pemberi harakat Arab otomatis untuk teks, Word, dan PDF." />
+  <meta name="description" content="Add Arabic harakat (tashkeel / diacritics) automatically offline with Ichkil ONNX or hybrid with your own AI API. Aplikasi pemberi harakat Arab otomatis untuk teks, Word, dan PDF." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -21,19 +21,19 @@
         <div class="brand-mark" aria-hidden="true">تَشْكِيل</div>
         <div>
           <h1 data-i18n="appTitle">Harakat Tashkeel</h1>
-          <p class="subtitle" data-i18n="appSubtitle">Arabic Diacritizer &amp; Vowelizer (Mishkal + AI API)</p>
+          <p class="subtitle" data-i18n="appSubtitle">Arabic Diacritizer &amp; Vowelizer (Ichkil ONNX + AI API)</p>
         </div>
       </div>
 
       <div class="topbar-actions">
         <div class="engine-switch" role="group" aria-label="Diacritization Engine">
-          <button type="button" class="engine-btn active" data-engine="mishkal" data-i18n="engineOffline">Offline (Mishkal)</button>
-          <button type="button" class="engine-btn" data-engine="ai" data-i18n="engineOnline">Hybrid (Mishkal + AI)</button>
+          <button type="button" class="engine-btn active" data-engine="ichkil" data-i18n="engineOffline">Offline (Ichkil)</button>
+          <button type="button" class="engine-btn" data-engine="ai" data-i18n="engineOnline">Hybrid (Ichkil + AI)</button>
         </div>
 
         <button type="button" id="aiSettingsBtn" class="tool-btn" data-i18n="btnApiSettings">API Settings</button>
 
-        <div id="engineStatus" class="status-pill status-checking" title="Mishkal Engine Status">
+        <div id="engineStatus" class="status-pill status-checking" title="Ichkil ONNX Engine Status">
           <span class="status-dot"></span>
           <span id="engineStatusText" data-i18n="statusChecking">Checking engine...</span>
         </div>
@@ -107,16 +107,10 @@
           </div>
 
           <div class="submit-row">
-            <div style="display:flex; flex-direction:column; gap:6px;">
-              <label class="checkbox-label" id="lastMarkWrapper">
-                <input type="checkbox" id="lastMarkCheck" checked />
-                <span data-i18n="optLastMark">Vocalize word endings (I'rab)</span>
-              </label>
-              <label class="checkbox-label" id="mushafStyleWrapper">
-                <input type="checkbox" id="mushafStyleCheck" checked />
-                <span data-i18n="optMushafStyle">Complete missing harakat (Mushaf ID style)</span>
-              </label>
-            </div>
+            <label class="checkbox-label" id="lastMarkWrapper">
+              <input type="checkbox" id="lastMarkCheck" checked />
+              <span data-i18n="optLastMark">Vocalize word endings (I'rab)</span>
+            </label>
 
             <button type="button" id="processBtn" class="primary-btn">
               <span class="btn-spinner" id="btnSpinner" hidden></span>
@@ -211,7 +205,7 @@
       </div>
       <div class="modal-body">
         <p class="modal-desc" data-i18n="aiModalDesc">
-          Offline Mishkal runs first for free (0 tokens). Your AI API key is only used to inspect and fix misspelled, corrupted, or unregistered words left unvocalized by Mishkal, keeping token usage minimal. Your API key is stored locally in your browser.
+          Offline Ichkil ONNX runs first for free (0 tokens). Your AI API key is only used to inspect and fix low-confidence words, typos, or OCR artifacts flagged by Ichkil, keeping token usage minimal. Your API key is stored locally in your browser.
         </p>
 
         <label class="field-label">

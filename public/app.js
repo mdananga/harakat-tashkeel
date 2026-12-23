@@ -2,10 +2,10 @@ const I18N = {
   en: {
     pageTitle: "Harakat Tashkeel: Arabic Diacritizer & Pemberi Harakat",
     appTitle: "Harakat Tashkeel",
-    appSubtitle: "Arabic Diacritizer & Vowelizer (Mishkal + AI API)",
-    statusChecking: "Checking engine...",
-    statusReady: "Engine Ready",
-    statusFallback: "Console Mode",
+    appSubtitle: "Arabic Diacritizer & Vowelizer (Ichkil ONNX + AI API)",
+    statusChecking: "Loading model...",
+    statusReady: "Ichkil ONNX Ready",
+    statusFallback: "Model Ready on First Run",
     statusError: "Engine Offline",
     samplesLabel: "Try a sample:",
     sampleGreeting: "Greeting",
@@ -26,19 +26,18 @@ const I18N = {
     modeNormalize: "Normalize",
     modeNormalizeDesc: "Standardize hamza & alef",
     optLastMark: "Vocalize word endings (I'rab)",
-    optMushafStyle: "Complete missing harakat (Mushaf ID style)",
     btnProcess: "Add Harakat",
     btnProcessing: "Processing...",
     progressLabel: "Processing...",
     progressLines: "lines",
     progressAiRepair: "Repairing flagged words with AI",
     progressWords: "words",
-    engineOffline: "Offline (Mishkal)",
-    engineOnline: "Hybrid (Mishkal + AI)",
+    engineOffline: "Offline (Ichkil)",
+    engineOnline: "Hybrid (Ichkil + AI)",
     btnApiSettings: "API Settings",
     aiModalTitle: "Hybrid AI Repair Settings (BYOK)",
     aiModalDesc:
-      "Offline Mishkal runs first for free (0 tokens). Your AI API key is only used to inspect and fix misspelled, corrupted, or unregistered words left unvocalized by Mishkal, keeping token usage minimal. Your API key is stored locally in your browser.",
+      "Offline Ichkil ONNX runs first for free (0 tokens). Your AI API key is only used to inspect and fix low-confidence words, typos, or OCR artifacts flagged by Ichkil, keeping token usage minimal. Your API key is stored locally in your browser.",
     aiProviderLabel: "Provider",
     aiBaseUrlLabel: "Base URL",
     aiModelLabel: "Model",
@@ -50,6 +49,7 @@ const I18N = {
     outputHintAiFixed: "AI fixed",
     outputHintTokens: "tokens",
     popoverAiFixedFrom: "AI fixed from:",
+    popoverLowConf: "Model confidence:",
     outputTitle: "Vocalized Result",
     outputHintIdle: "Result will appear here",
     outputHintReady: "Done",
@@ -79,10 +79,10 @@ const I18N = {
   id: {
     pageTitle: "Harakat Tashkeel: Pemberi Harakat Arab Otomatis",
     appTitle: "Harakat Tashkeel",
-    appSubtitle: "Pemberi Harakat Arab Otomatis (Mishkal + AI API)",
-    statusChecking: "Memeriksa mesin...",
-    statusReady: "Mesin Siap",
-    statusFallback: "Mode Konsol",
+    appSubtitle: "Pemberi Harakat Arab Otomatis (Ichkil ONNX + AI API)",
+    statusChecking: "Memuat model...",
+    statusReady: "Ichkil ONNX Siap",
+    statusFallback: "Model Siap Saat Dipakai",
     statusError: "Mesin Offline",
     samplesLabel: "Coba contoh:",
     sampleGreeting: "Salam",
@@ -103,19 +103,18 @@ const I18N = {
     modeNormalize: "Normalisasi",
     modeNormalizeDesc: "Seragamkan hamzah & alif",
     optLastMark: "Beri harakat akhir kata (I'rab)",
-    optMushafStyle: "Lengkapi harakat kosong (gaya Mushaf ID)",
     btnProcess: "Beri Harakat",
     btnProcessing: "Memproses...",
     progressLabel: "Memproses...",
     progressLines: "baris",
     progressAiRepair: "Memperbaiki kata bermasalah dengan AI",
     progressWords: "kata",
-    engineOffline: "Offline (Mishkal)",
-    engineOnline: "Hibrida (Mishkal + AI)",
+    engineOffline: "Offline (Ichkil)",
+    engineOnline: "Hibrida (Ichkil + AI)",
     btnApiSettings: "Pengaturan API",
     aiModalTitle: "Pengaturan Perbaikan AI Hibrida (BYOK)",
     aiModalDesc:
-      "Mishkal offline berjalan dulu secara gratis (0 token). API key AI Anda hanya dipakai untuk memeriksa dan memperbaiki kata salah ketik, rusak, atau tidak terdaftar di kamus Mishkal agar hemat token. API key hanya disimpan lokal di browser Anda.",
+      "Ichkil ONNX offline berjalan dulu secara gratis (0 token). API key AI Anda hanya dipakai untuk memeriksa dan memperbaiki kata yang ditandai kurang yakin, salah ketik, atau rusak OCR oleh Ichkil agar hemat token. API key hanya disimpan lokal di browser Anda.",
     aiProviderLabel: "Penyedia (Provider)",
     aiBaseUrlLabel: "Base URL",
     aiModelLabel: "Model",
@@ -127,6 +126,7 @@ const I18N = {
     outputHintAiFixed: "AI perbaiki",
     outputHintTokens: "token",
     popoverAiFixedFrom: "Diperbaiki AI dari:",
+    popoverLowConf: "Keyakinan model:",
     outputTitle: "Hasil Berharakat",
     outputHintIdle: "Hasil akan muncul di sini",
     outputHintReady: "Selesai",
@@ -166,10 +166,11 @@ let currentLang = localStorage.getItem("mishkal_ui_lang") || "en";
 if (!I18N[currentLang]) currentLang = "en";
 
 let currentMode = "Tashkeel2";
-let currentEngine = localStorage.getItem("mishkal_engine") || "mishkal";
+let currentEngine = localStorage.getItem("harakat_engine") || "ichkil";
+if (currentEngine !== "ai") currentEngine = "ichkil";
 let aiConfig = (() => {
   try {
-    return JSON.parse(localStorage.getItem("mishkal_ai_config") || "null") || {
+    return JSON.parse(localStorage.getItem("harakat_ai_config") || localStorage.getItem("mishkal_ai_config") || "null") || {
       provider: "gemini",
       baseUrl: "https://api.openai.com/v1",
       model: "gemini-3-flash",
@@ -270,12 +271,7 @@ async function checkHealth() {
 
 function rebuildPlainTextFromLines() {
   currentPlainText = currentLines
-    .map((tokens) =>
-      tokens
-        .map((tok) => tok.chosen)
-        .join(" ")
-        .replace(/\s+([.,!?;:،؛؟])/g, "$1")
-    )
+    .map((tokens) => tokens.map((tok) => tok.chosen).join(" "))
     .join("\n");
 }
 
@@ -317,6 +313,12 @@ function renderOutput() {
           span.className = "word-token";
           if (tok.suggest && tok.suggest.length > 1) {
             span.classList.add("has-alts");
+          }
+          if (tok.lowConf && !tok.aiFixed) {
+            span.classList.add("low-conf");
+            if (typeof tok.confidence === "number") {
+              span.title = `${t("popoverLowConf")} ${Math.round(tok.confidence * 100)}%`;
+            }
           }
           if (tok.aiFixed) {
             span.classList.add("ai-fixed");
@@ -366,6 +368,9 @@ function openWordPopover(lineIdx, tokIdx, el) {
   if (aiNote) {
     if (token.aiFixed && token.original) {
       aiNote.textContent = `${t("popoverAiFixedFrom")} ${token.original}`;
+      aiNote.hidden = false;
+    } else if (token.lowConf && typeof token.confidence === "number") {
+      aiNote.textContent = `${t("popoverLowConf")} ${Math.round(token.confidence * 100)}%`;
       aiNote.hidden = false;
     } else {
       aiNote.textContent = "";
@@ -471,7 +476,6 @@ async function processText() {
         text,
         action: currentMode,
         lastMark: $("lastMarkCheck").checked,
-        mushafStyle: $("mushafStyleCheck").checked,
         engine: currentEngine,
         aiConfig,
       }),
@@ -566,8 +570,8 @@ document.querySelectorAll(".mode-btn").forEach((btn) => {
     currentMode = btn.dataset.mode;
     document.querySelectorAll(".mode-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    $("lastMarkWrapper").style.visibility = currentMode === "Tashkeel2" ? "visible" : "hidden";
-    $("mushafStyleWrapper").style.visibility = currentMode === "Tashkeel2" ? "visible" : "hidden";
+    const showLastMark = currentMode === "Tashkeel2" || currentMode === "ReduceTashkeel";
+    $("lastMarkWrapper").style.visibility = showLastMark ? "visible" : "hidden";
   });
 });
 
@@ -732,7 +736,6 @@ function updateEngineButtons() {
   document.querySelectorAll(".engine-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.engine === currentEngine);
   });
-  $("mushafStyleWrapper").style.display = currentMode === "Tashkeel2" ? "inline-flex" : "none";
 }
 
 function syncAiModalFields() {
@@ -766,7 +769,7 @@ document.querySelectorAll(".engine-btn").forEach((btn) => {
       return;
     }
     currentEngine = nextEngine;
-    localStorage.setItem("mishkal_engine", currentEngine);
+    localStorage.setItem("harakat_engine", currentEngine);
     updateEngineButtons();
   });
 });
@@ -790,9 +793,9 @@ $("saveAiSettingsBtn").addEventListener("click", () => {
     model: $("aiModelInput").value.trim() || "gemini-3-flash",
     apiKey,
   };
-  localStorage.setItem("mishkal_ai_config", JSON.stringify(aiConfig));
+  localStorage.setItem("harakat_ai_config", JSON.stringify(aiConfig));
   currentEngine = "ai";
-  localStorage.setItem("mishkal_engine", currentEngine);
+  localStorage.setItem("harakat_engine", currentEngine);
   updateEngineButtons();
   closeAiModal();
   showToast(t("toastAiSaved"));

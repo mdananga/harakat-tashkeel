@@ -4,6 +4,15 @@ import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import ort from "onnxruntime-node";
+import {
+  resolveModel,
+  loadConfig,
+  stripDiacritics,
+  encode,
+  LABEL_TO_COMBO,
+  isArabicLetter as ichkilIsArabicLetter,
+} from "ichkil";
 import mammoth from "mammoth";
 import { Document, Packer, Paragraph, TextRun, AlignmentType } from "docx";
 import { PDFParse } from "pdf-parse";
@@ -12,14 +21,16 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3456);
-const LOCAL_ENGINE_DIR = path.join(__dirname, "mishkal-engine");
-const MISHKAL_DIR = process.env.MISHKAL_DIR || LOCAL_ENGINE_DIR;
-const MISHKAL_WEB_URL = "http://127.0.0.1:8080";
+const LOCAL_MODEL_DIR = path.join(__dirname, "models");
+const MODEL_DIR = process.env.ICHKIL_MODEL_DIR || LOCAL_MODEL_DIR;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const SHOULD_OPEN = process.argv.includes("--open");
 
-let mishkalProcess = null;
-let mishkalStarting = null;
+const AI_CONFIDENCE_THRESHOLD = 0.75;
+const ALT_PROB_THRESHOLD = 0.04;
+
+let ichkilEngine = null;
+let ichkilLoading = null;
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -31,129 +42,67 @@ const MIME_TYPES = {
   ".ico": "image/x-icon",
 };
 
-async function isMishkalWebAlive() {
-  try {
-    const res = await fetch(`${MISHKAL_WEB_URL}/ajaxGet?action=StripHarakat&text=test`, {
-      signal: AbortSignal.timeout(1500),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
+const HARAKAT_MARKS = new Set([
+  "\u064B", "\u064C", "\u064D", "\u064E", "\u064F",
+  "\u0650", "\u0651", "\u0652", "\u0653", "\u0654",
+  "\u0655", "\u0656", "\u0657", "\u0658", "\u0670",
+]);
+const FATHA = "\u064E";
+const DAMMA = "\u064F";
+const KASRA = "\u0650";
+const SHADDA = "\u0651";
+const SUKUN = "\u0652";
+const TANWIN_SET = new Set(["\u064B", "\u064C", "\u064D"]);
+const DIACRITIC_STRIP_RE = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g;
 
-async function ensureMishkalWeb() {
-  if (await isMishkalWebAlive()) return true;
-  if (mishkalStarting) return mishkalStarting;
+async function ensureIchkilEngine() {
+  if (ichkilEngine) return ichkilEngine;
+  if (ichkilLoading) return ichkilLoading;
 
-  mishkalStarting = (async () => {
-    const exePath = path.join(MISHKAL_DIR, "mishkal-webserver.exe");
-    if (!fs.existsSync(exePath)) {
-      throw new Error(`mishkal-webserver.exe not found at ${exePath}`);
+  ichkilLoading = (async () => {
+    const localOnnx = path.join(MODEL_DIR, "model.onnx");
+    const localConfig = path.join(MODEL_DIR, "config.json");
+
+    let onnxPath;
+    let config;
+    let source = "local";
+
+    if (fs.existsSync(localOnnx) && fs.existsSync(localConfig)) {
+      onnxPath = localOnnx;
+      config = loadConfig(localConfig);
+    } else {
+      const bundle = await resolveModel();
+      onnxPath = bundle.onnxPath;
+      config = bundle.config;
+      source = "cache";
     }
 
-    mishkalProcess = spawn(exePath, [], {
-      cwd: MISHKAL_DIR,
-      windowsHide: true,
-      stdio: "ignore",
+    const session = await ort.InferenceSession.create(onnxPath, {
+      executionProviders: ["cpu"],
+      graphOptimizationLevel: "all",
     });
 
-    mishkalProcess.on("exit", () => {
-      mishkalProcess = null;
-    });
-
-    const deadline = Date.now() + 20000;
-    while (Date.now() < deadline) {
-      if (await isMishkalWebAlive()) {
-        return true;
-      }
-      await new Promise((r) => setTimeout(r, 400));
-    }
-    throw new Error("Timed out waiting for mishkal-webserver.exe to start on port 8080");
+    ichkilEngine = {
+      session,
+      config,
+      sym2id: config.sym2id,
+      unkId: config.sym2id["<unk>"] ?? 1,
+      numTags: config.num_tags,
+      maxSeqLen: config.max_seq_len || 1024,
+      inputName: session.inputNames[0] || "input_ids",
+      outputName: session.outputNames[0] || "logits",
+      modelVersion: String(config.version || "0.3.0"),
+      onnxPath,
+      source,
+    };
+    return ichkilEngine;
   })();
 
   try {
-    return await mishkalStarting;
+    return await ichkilLoading;
   } finally {
-    mishkalStarting = null;
+    ichkilLoading = null;
   }
-}
-
-async function callMishkalAjax(params, retries = 1) {
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      await ensureMishkalWeb();
-      const url = new URL(`${MISHKAL_WEB_URL}/ajaxGet`);
-      for (const [k, v] of Object.entries(params)) {
-        if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
-      }
-      const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
-      if (!res.ok) {
-        throw new Error(`Mishkal engine returned HTTP ${res.status}`);
-      }
-      return await res.json();
-    } catch (err) {
-      if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, 300));
-        continue;
-      }
-      throw err;
-    }
-  }
-}
-
-function runMishkalConsoleFallback(text, mode) {
-  return new Promise((resolve, reject) => {
-    const exePath = path.join(MISHKAL_DIR, "mishkal-console.exe");
-    if (!fs.existsSync(exePath)) {
-      reject(new Error(`mishkal-console.exe not found at ${exePath}`));
-      return;
-    }
-
-    const tmpFile = path.join(
-      MISHKAL_DIR,
-      "tmp",
-      `input_${Date.now()}_${Math.random().toString(36).slice(2)}.txt`
-    );
-    fs.mkdirSync(path.dirname(tmpFile), { recursive: true });
-    fs.writeFileSync(tmpFile, text, "utf8");
-
-    const args = ["-f", tmpFile];
-    if (mode === "ReduceTashkeel") args.push("-r");
-    if (mode === "StripHarakat") args.push("-s");
-
-    const proc = spawn(exePath, args, {
-      cwd: MISHKAL_DIR,
-      windowsHide: true,
-    });
-
-    let stdout = "";
-    let stderr = "";
-    proc.stdout.on("data", (chunk) => {
-      stdout += chunk.toString("utf8");
-    });
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString("utf8");
-    });
-
-    proc.on("close", (code) => {
-      try {
-        fs.unlinkSync(tmpFile);
-      } catch {
-        // ignore cleanup errors
-      }
-      if (code !== 0 && !stdout.trim()) {
-        reject(new Error(stderr || `mishkal-console.exe exited with code ${code}`));
-        return;
-      }
-      const cleaned = stdout
-        .split(/\r?\n/)
-        .filter((line) => !line.startsWith("cache "))
-        .join("\n")
-        .trim();
-      resolve(cleaned);
-    });
-  });
 }
 
 function sendJson(res, status, data) {
@@ -186,96 +135,8 @@ function readJsonBody(req) {
   });
 }
 
-function stripLastMarkFromWord(word) {
-  const harakatRe = /[\u064B-\u065F\u0670]$/;
-  let out = word;
-  while (harakatRe.test(out)) {
-    out = out.slice(0, -1);
-  }
-  return out;
-}
-
-const HARAKAT_MARKS = new Set([
-  "\u064B", "\u064C", "\u064D", "\u064E", "\u064F",
-  "\u0650", "\u0651", "\u0652", "\u0653", "\u0654",
-  "\u0655", "\u0656", "\u0657", "\u0658", "\u0670",
-]);
-const FATHA = "\u064E";
-const DAMMA = "\u064F";
-const KASRA = "\u0650";
-const SHADDA = "\u0651";
-const SUKUN = "\u0652";
-const SUN_LETTERS = new Set("تثدذرزسشصضطظلن".split(""));
-
-const KNOWN_WORD_OVERRIDES = new Map([
-  ["الله", "اللَّهُ"],
-  ["اللّه", "اللَّهُ"],
-  ["اللّهُ", "اللَّهُ"],
-  ["اللّهِ", "اللَّهِ"],
-  ["اللّهَ", "اللَّهَ"],
-  ["لله", "لِلَّهِ"],
-  ["للّه", "لِلَّهِ"],
-  ["بالله", "بِاللَّهِ"],
-  ["والله", "وَاللَّهُ"],
-  ["تالله", "تَاللَّهِ"],
-  ["بسم", "بِسْمِ"],
-  ["بِسْم", "بِسْمِ"],
-  ["من", "مِنْ"],
-  ["مِن", "مِنْ"],
-  ["عن", "عَنْ"],
-  ["عَن", "عَنْ"],
-  ["قد", "قَدْ"],
-  ["قَد", "قَدْ"],
-  ["لم", "لَمْ"],
-  ["لَم", "لَمْ"],
-  ["لن", "لَنْ"],
-  ["لَن", "لَنْ"],
-  ["أو", "أَوْ"],
-  ["بل", "بَلْ"],
-  ["بَل", "بَلْ"],
-  ["هل", "هَلْ"],
-  ["هَل", "هَلْ"],
-  ["كم", "كَمْ"],
-  ["كَم", "كَمْ"],
-  ["هم", "هُمْ"],
-  ["هُم", "هُمْ"],
-  ["أنتم", "أَنْتُمْ"],
-  ["أَنتُم", "أَنْتُمْ"],
-  ["عليكم", "عَلَيْكُمْ"],
-  ["عَلَيكُم", "عَلَيْكُمْ"],
-  ["بكم", "بِكُمْ"],
-  ["بِكُم", "بِكُمْ"],
-  ["لكم", "لَكُمْ"],
-  ["لَكُم", "لَكُمْ"],
-  ["منكم", "مِنْكُمْ"],
-  ["مِنكُم", "مِنْكُمْ"],
-  ["فيكم", "فِيكُمْ"],
-  ["فِيكُم", "فِيكُمْ"],
-  ["عليه", "عَلَيْهِ"],
-  ["عَلَيه", "عَلَيْهِ"],
-  ["إليه", "إِلَيْهِ"],
-  ["إِلَيه", "إِلَيْهِ"],
-  ["فيه", "فِيهِ"],
-  ["فِيه", "فِيهِ"],
-  ["منه", "مِنْهُ"],
-  ["مِنه", "مِنْهُ"],
-  ["عنه", "عَنْهُ"],
-  ["عَنه", "عَنْهُ"],
-  ["له", "لَهُ"],
-  ["لَه", "لَهُ"],
-  ["به", "بِهِ"],
-  ["بِه", "بِهِ"],
-  ["فهو", "فَهُوَ"],
-  ["فَهُو", "فَهُوَ"],
-  ["فهى", "فَهِيَ"],
-  ["وهو", "وَهُوَ"],
-  ["وَهُو", "وَهُوَ"],
-  ["وهي", "وَهِيَ"],
-  ["وَهِي", "وَهِيَ"],
-]);
-
 function stripAllHarakat(str) {
-  return str.replace(/[\u064B-\u065F\u0670]/g, "");
+  return String(str || "").replace(DIACRITIC_STRIP_RE, "");
 }
 
 function hasAnyHarakat(str) {
@@ -286,147 +147,107 @@ function isArabicLetter(ch) {
   return /[\u0621-\u064A]/.test(ch);
 }
 
-function completeMushafHarakat(word) {
-  if (!word) return word;
+function stripEdgePunctuation(token) {
+  const s = String(token || "");
+  const m = s.match(/^([^\u0621-\u064A\u064B-\u065F\u0670]*)([\s\S]*?)([^\u0621-\u064A\u064B-\u065F\u0670]*)$/);
+  if (!m || !m[2]) return { lead: s, core: "", tail: "" };
+  return { lead: m[1], core: m[2], tail: m[3] };
+}
 
-  // Preserve leading/trailing punctuation
-  const match = word.match(/^([^\u0621-\u064A]*)([\u0621-\u064A\u064B-\u065F\u0670]+)([^\u0621-\u064A]*)$/);
-  if (!match) return word;
-  const [, lead, core, tail] = match;
-
-  if (KNOWN_WORD_OVERRIDES.has(core)) {
-    return lead + KNOWN_WORD_OVERRIDES.get(core) + tail;
+function stripLastMarkFromWord(word) {
+  const { lead, core, tail } = stripEdgePunctuation(word);
+  if (!core) return word;
+  const harakatRe = /[\u064B-\u065F\u0670]$/;
+  let out = core;
+  while (harakatRe.test(out)) {
+    out = out.slice(0, -1);
   }
-  const bare = stripAllHarakat(core);
-  if (KNOWN_WORD_OVERRIDES.has(bare) && !hasAnyHarakat(core)) {
-    return lead + KNOWN_WORD_OVERRIDES.get(bare) + tail;
-  }
+  return lead + out + tail;
+}
 
-  // If Mishkal didn't recognize the word at all (0 harakat), leave it as-is
-  if (!hasAnyHarakat(core)) {
-    return word;
-  }
+function normalizeArabicText(text) {
+  let s = String(text || "").normalize("NFC");
+  s = s
+    .replace(/[\u0622\u0623\u0625\u0671]/g, "\u0627") // آ أ إ ٱ -> ا
+    .replace(/\u06CC/g, "\u064A") // Farsi yeh -> ي
+    .replace(/\u06A9/g, "\u0643") // Keheh -> ك
+    .replace(/\u06C1/g, "\u0647") // Heh goal -> ه
+    .replace(/\u0640/g, "") // tatweel
+    .replace(/[\u200B-\u200F\uFEFF]/g, "");
+  return s;
+}
 
-  // Parse into [{ ch, marks }]
+function reduceWordHarakat(word) {
+  const { lead, core, tail } = stripEdgePunctuation(word);
+  if (!core || !hasAnyHarakat(core)) return word;
+
   const units = [];
   for (const ch of core) {
     if (HARAKAT_MARKS.has(ch)) {
-      if (units.length > 0) {
-        units[units.length - 1].marks += ch;
-      }
+      if (units.length > 0) units[units.length - 1].marks += ch;
     } else {
       units.push({ ch, marks: "" });
     }
   }
 
+  const lastIdx = units.length - 1;
   for (let i = 0; i < units.length; i++) {
     const cur = units[i];
     const prev = i > 0 ? units[i - 1] : null;
     const next = i + 1 < units.length ? units[i + 1] : null;
+    const hasShadda = cur.marks.includes(SHADDA);
+    const hasTanwin = [...cur.marks].some((m) => TANWIN_SET.has(m));
 
-    // 1. If shadda is present without a vowel (e.g. اللّهُ or النّبي), add fatha unless last letter
-    if (cur.marks === SHADDA && next) {
-      cur.marks = SHADDA + FATHA;
-    }
+    if (hasShadda || hasTanwin) continue;
 
-    // 2. If current is alif 'ا' or alif maqsurah 'ى' (not word start) and prev has no marks -> fatha on prev
-    if ((cur.ch === "ا" || cur.ch === "ى") && prev && !prev.marks && isArabicLetter(prev.ch)) {
-      // Skip if prev is 'ل' of 'ال' at start
-      if (!(i === 2 && units[0].ch === "ا" && prev.ch === "ل")) {
-        prev.marks = FATHA;
-      }
-    }
-
-    // 3. Skip adding sukun to bare madd letters or hamzatul wasl 'ا'
-    if (cur.marks) continue;
-    if (!isArabicLetter(cur.ch)) continue;
-
-    // Leading hamza-alif at start: 'إ' -> kasra, 'أ' -> fatha, bare 'ا' -> hamzatul wasl (leave bare)
-    if (i === 0 && cur.ch === "ا") continue;
-    if (i === 0 && cur.ch === "إ") {
-      cur.marks = KASRA;
+    // Remove fatha before bare madd alif / alif maqsurah
+    if (cur.marks === FATHA && next && (next.ch === "ا" || next.ch === "ى") && !next.marks) {
+      cur.marks = "";
       continue;
     }
-    if (i === 0 && cur.ch === "أ") {
-      cur.marks = FATHA;
+    // Remove kasra before bare madd ya
+    if (cur.marks === KASRA && next && next.ch === "ي" && !next.marks) {
+      cur.marks = "";
       continue;
     }
-
-    // If next letter is alif madd 'ا' or 'ى', current consonant takes FATHA (unless 'ال' at start)
-    if (next && (next.ch === "ا" || next.ch === "ى")) {
-      if (!(i === 1 && units[0].ch === "ا" && cur.ch === "ل")) {
-        cur.marks = FATHA;
-        continue;
-      }
+    // Remove damma before bare madd waw
+    if (cur.marks === DAMMA && next && next.ch === "و" && !next.marks) {
+      cur.marks = "";
+      continue;
     }
-
-    // 'ال' after a prefix (و، ف، ب، ك، ل) or at start: check lam
-    const isAlLam =
-      cur.ch === "ل" &&
-      prev &&
-      prev.ch === "ا" &&
-      (i === 1 || (i === 2 && "وفبك".includes(units[0].ch)));
-    if (isAlLam && next) {
-      if (SUN_LETTERS.has(next.ch)) {
-        // Lam Syamsiyah: lam stays bare, sun letter gets shadda if missing
-        if (!next.marks.includes(SHADDA)) {
-          next.marks = SHADDA + (next.marks || FATHA);
-        }
-        continue;
-      } else {
-        // Lam Qamariyah: lam gets sukun
-        cur.marks = SUKUN;
-        continue;
+    // Remove sukun on Lam Qamariyah and redundant medial sukuns
+    if (cur.marks === SUKUN) {
+      const isAlLam =
+        cur.ch === "ل" &&
+        prev &&
+        prev.ch === "ا" &&
+        (i === 1 || (i === 2 && "وفبك".includes(units[0].ch)));
+      if (isAlLam || i < lastIdx) {
+        cur.marks = "";
       }
-    }
-
-    // Bare alif madd 'ا' or 'ى'
-    if (cur.ch === "ا" || cur.ch === "ى") continue;
-
-    // Bare waw 'و': if preceded by damma -> madd waw (stays bare); if preceded by fatha -> diphthong (gets sukun)
-    if (cur.ch === "و" && prev) {
-      if (prev.marks.includes(DAMMA)) continue;
-      if (prev.marks.includes(FATHA)) {
-        cur.marks = SUKUN;
-        continue;
-      }
-    }
-
-    // Bare ya 'ي': if preceded by kasra -> madd ya (stays bare); if preceded by fatha -> diphthong (gets sukun)
-    if (cur.ch === "ي" && prev) {
-      if (prev.marks.includes(KASRA)) continue;
-      if (prev.marks.includes(FATHA)) {
-        cur.marks = SUKUN;
-        continue;
-      }
-    }
-
-    // Medial consonant with no harakat: only add sukun if preceded by an explicit short vowel
-    // (never two sukuns in a row, and never fill an unvocalized stem gap like الْأنبياءُ)
-    if (
-      next &&
-      prev &&
-      (prev.marks.includes(FATHA) || prev.marks.includes(DAMMA) || prev.marks.includes(KASRA)) &&
-      !prev.marks.includes(SUKUN) &&
-      cur.ch !== "أ" &&
-      cur.ch !== "إ" &&
-      cur.ch !== "آ"
-    ) {
-      cur.marks = SUKUN;
     }
   }
 
-  const rebuilt = units.map((u) => u.ch + u.marks).join("");
-  return lead + rebuilt + tail;
+  return lead + units.map((u) => u.ch + u.marks).join("") + tail;
 }
 
-function splitIntoChunks(text) {
-  const rawLines = text.split(/\r?\n/);
-  const totalWork = rawLines.filter((l) => l.trim().length > 0).length;
-  return { rawLines, totalWork };
+function softmax(slice) {
+  let max = -Infinity;
+  for (let i = 0; i < slice.length; i++) {
+    if (slice[i] > max) max = slice[i];
+  }
+  const exps = new Float64Array(slice.length);
+  let sum = 0;
+  for (let i = 0; i < slice.length; i++) {
+    const v = Math.exp(slice[i] - max);
+    exps[i] = v;
+    sum += v;
+  }
+  for (let i = 0; i < slice.length; i++) exps[i] /= sum;
+  return exps;
 }
 
-function splitLongLine(text, maxLen = 300) {
+function splitLongLine(text, maxLen = 800) {
   if (text.length <= maxLen) return [text];
   const chunks = [];
   let remaining = text;
@@ -434,7 +255,7 @@ function splitLongLine(text, maxLen = 300) {
     let cut = -1;
     for (const sep of [". ", "، ", "؛ ", ": ", "! ", "? ", "؟ ", " "]) {
       const idx = remaining.lastIndexOf(sep, maxLen);
-      if (idx > 60) {
+      if (idx > 80) {
         cut = idx + sep.length;
         break;
       }
@@ -447,13 +268,143 @@ function splitLongLine(text, maxLen = 300) {
   return chunks;
 }
 
-async function processTashkeel2Lines(
-  rawLines,
-  lastMark,
-  onProgress,
-  includeTokens = true,
-  mushafStyle = true
-) {
+function buildWordSuggestions(charEntries, bestWord, maxSuggestions = 5) {
+  const candidates = [];
+  const uncertain = charEntries
+    .filter((e) => e.isAr && e.alts.length > 0)
+    .sort((a, b) => a.p1 - b.p1);
+
+  for (const pos of uncertain.slice(0, 3)) {
+    for (const alt of pos.alts) {
+      const rebuilt = charEntries
+        .map((e) => (e === pos ? e.ch + alt.combo : e.ch + e.bestCombo))
+        .join("");
+      candidates.push({ word: rebuilt, score: alt.prob });
+    }
+  }
+
+  // Pairwise combo for top 2 uncertain letters (helps cases like وَجِدَ -> وَجَدَ or زَرْعَ -> زَرَعَ)
+  if (uncertain.length >= 2) {
+    const [u1, u2] = uncertain;
+    const alt1 = u1.alts[0];
+    const alt2 = u2.alts[0];
+    if (alt1 && alt2) {
+      const rebuilt = charEntries
+        .map((e) => {
+          if (e === u1) return e.ch + alt1.combo;
+          if (e === u2) return e.ch + alt2.combo;
+          return e.ch + e.bestCombo;
+        })
+        .join("");
+      candidates.push({ word: rebuilt, score: Math.min(alt1.prob, alt2.prob) });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const out = [bestWord];
+  for (const c of candidates) {
+    if (!out.includes(c.word)) out.push(c.word);
+    if (out.length >= maxSuggestions) break;
+  }
+  return out;
+}
+
+async function analyzeChunkWithIchkil(chunk, { lastMark = true, reduced = false } = {}) {
+  const engine = await ensureIchkilEngine();
+  const base = stripDiacritics(chunk);
+  if (!base) return [];
+
+  const ids = encode(base, engine.sym2id, engine.unkId);
+  const inputTensor = new ort.Tensor(
+    "int64",
+    BigInt64Array.from(ids, BigInt),
+    [1, ids.length]
+  );
+  const result = await engine.session.run({ [engine.inputName]: inputTensor });
+  const logits = result[engine.outputName].data;
+  const numTags = engine.numTags;
+
+  const chars = Array.from(base);
+  const tokens = [];
+  let i = 0;
+
+  while (i < chars.length) {
+    if (/\s/.test(chars[i])) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < chars.length && !/\s/.test(chars[i])) i++;
+
+    const entries = [];
+    let minProb = 1.0;
+    let arCount = 0;
+
+    for (let pos = start; pos < i; pos++) {
+      const ch = chars[pos];
+      if (!ichkilIsArabicLetter(ch)) {
+        entries.push({ ch, isAr: false, bestCombo: "", p1: 1.0, alts: [] });
+        continue;
+      }
+      arCount += 1;
+      const probs = softmax(logits.subarray(pos * numTags, (pos + 1) * numTags));
+      const ranked = [];
+      for (let k = 0; k < numTags; k++) {
+        ranked.push({ k, p: probs[k] });
+      }
+      ranked.sort((a, b) => b.p - a.p);
+
+      const best = ranked[0];
+      const bestCombo = LABEL_TO_COMBO[best.k] || "";
+      if (best.p < minProb) minProb = best.p;
+
+      const alts = [];
+      for (let r = 1; r < Math.min(4, ranked.length); r++) {
+        const cand = ranked[r];
+        if (cand.p >= ALT_PROB_THRESHOLD && cand.k !== 0) {
+          const combo = LABEL_TO_COMBO[cand.k] || "";
+          if (combo !== bestCombo) {
+            alts.push({ combo, prob: cand.p });
+          }
+        }
+      }
+
+      entries.push({ ch, isAr: true, bestCombo, p1: best.p, alts });
+    }
+
+    const rawChosen = entries.map((e) => e.ch + e.bestCombo).join("");
+    const transform = (w) => {
+      let v = lastMark ? w : stripLastMarkFromWord(w);
+      if (reduced) v = reduceWordHarakat(v);
+      return v;
+    };
+
+    const chosen = transform(rawChosen);
+    const rawSuggest = arCount > 0 ? buildWordSuggestions(entries, rawChosen) : [rawChosen];
+    const suggest = Array.from(new Set(rawSuggest.map(transform))).filter(Boolean);
+    const confidence = arCount > 0 ? Number(minProb.toFixed(4)) : 1;
+
+    tokens.push({
+      chosen,
+      suggest,
+      confidence,
+      ...(arCount > 0 && confidence < AI_CONFIDENCE_THRESHOLD ? { lowConf: true } : {}),
+    });
+  }
+
+  return tokens;
+}
+
+function splitIntoChunks(text) {
+  const rawLines = text.split(/\r?\n/);
+  const totalWork = rawLines.filter((l) => l.trim().length > 0).length;
+  return { rawLines, totalWork };
+}
+
+async function processIchkilLines(rawLines, action, lastMark, onProgress, includeTokens = true) {
+  const engine = await ensureIchkilEngine();
+  const maxChunkLen = Math.min(800, Math.max(200, engine.maxSeqLen - 64));
+  const reduced = action === "ReduceTashkeel";
   const lines = [];
   const plainLines = [];
   const totalWork = rawLines.filter((l) => l.trim().length > 0).length || 1;
@@ -467,130 +418,47 @@ async function processTashkeel2Lines(
       continue;
     }
 
-    // Preserve leading Markdown prefixes (#, ##, *, -, >)
     const mdMatch = line.match(/^(\s*(?:#{1,6}\s+|[-*+]\s+|>\s+))(.*)$/);
     const mdPrefix = mdMatch ? mdMatch[1] : "";
     const textPart = mdMatch ? mdMatch[2] : line;
 
     if (!textPart.trim()) {
-      if (includeTokens) lines.push([]);
+      if (includeTokens) lines.push([{ chosen: line.trimEnd(), suggest: [line.trimEnd()], confidence: 1 }]);
       plainLines.push(line);
       doneWork += 1;
       if (onProgress) onProgress(doneWork, totalWork);
       continue;
     }
 
-    const subChunks = splitLongLine(textPart.replace(/\u0670/g, ""), 300);
+    const subChunks = splitLongLine(textPart, maxChunkLen);
     const lineTokens = [];
     const subPlainParts = [];
 
-    for (let c = 0; c < subChunks.length; c++) {
-      const chunk = subChunks[c];
+    for (const chunk of subChunks) {
       if (!chunk.trim()) {
         subPlainParts.push(chunk);
         continue;
       }
-      try {
-        const data = await callMishkalAjax({
-          text: chunk,
-          action: "Tashkeel2",
-          lastmark: lastMark ? "1" : "0",
-          order: `${i}_${c}`,
-        });
-        const tokens = Array.isArray(data.result) ? data.result : [];
-        const processed = tokens.map((t) => {
-          const rawChosen = String(t.chosen || "").replace(/~+/g, "");
-          const baseChosen = lastMark ? rawChosen : stripLastMarkFromWord(rawChosen);
-          const chosen = mushafStyle ? completeMushafHarakat(baseChosen) : baseChosen;
-          if (!includeTokens) {
-            return { chosen };
-          }
-          const suggestList = String(t.suggest || "")
-            .split(";")
-            .map((s) => s.replace(/~+/g, "").trim())
-            .map((s) => (lastMark ? s : stripLastMarkFromWord(s)))
-            .map((s) => (mushafStyle ? completeMushafHarakat(s) : s))
-            .filter(Boolean);
-          const uniqueSuggest = Array.from(new Set([chosen, ...suggestList])).filter(Boolean);
-          return {
-            chosen,
-            suggest: uniqueSuggest,
-          };
-        });
-        if (includeTokens) lineTokens.push(...processed);
-        subPlainParts.push(
-          processed
-            .map((t) => t.chosen)
-            .join(" ")
-            .replace(/\s+([.,!?;:،؛؟])/g, "$1")
-            .replace(/\*\*\s+/g, "**")
-            .replace(/\s+\*\*/g, "**")
-        );
-      } catch {
-        // Never abort the entire file if one chunk fails; try console fallback or keep original chunk
-        try {
-          const fb = await runMishkalConsoleFallback(chunk, "Tashkeel2");
-          const out = mushafStyle
-            ? fb.split(/\s+/).map(completeMushafHarakat).join(" ")
-            : fb;
-          subPlainParts.push(out || chunk);
-          if (includeTokens) {
-            lineTokens.push({ chosen: out || chunk, suggest: [out || chunk] });
-          }
-        } catch {
-          subPlainParts.push(chunk);
-          if (includeTokens) {
-            lineTokens.push({ chosen: chunk, suggest: [chunk] });
-          }
-        }
-      }
+      const chunkTokens = await analyzeChunkWithIchkil(chunk, { lastMark, reduced });
+      if (includeTokens) lineTokens.push(...chunkTokens);
+      subPlainParts.push(chunkTokens.map((t) => t.chosen).join(" "));
     }
 
     plainLines.push(mdPrefix + subPlainParts.join(" ").replace(/\s{2,}/g, " "));
     if (includeTokens) {
       if (mdPrefix) {
-        lines.push([{ chosen: mdPrefix.trimEnd(), suggest: [mdPrefix.trimEnd()] }, ...lineTokens]);
+        const pref = mdPrefix.trimEnd();
+        lines.push([{ chosen: pref, suggest: [pref], confidence: 1 }, ...lineTokens]);
       } else {
         lines.push(lineTokens);
       }
     }
 
     doneWork += 1;
-    if (onProgress) {
-      onProgress(doneWork, totalWork);
-    }
+    if (onProgress) onProgress(doneWork, totalWork);
   }
 
   return { lines: includeTokens ? lines : [], plainText: plainLines.join("\n") };
-}
-
-async function processLineActionStream(rawLines, action, onProgress) {
-  const outLines = [];
-  const totalWork = rawLines.filter((l) => l.trim().length > 0).length || 1;
-  let doneWork = 0;
-
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    if (!line.trim()) {
-      outLines.push("");
-      continue;
-    }
-    const data = await callMishkalAjax({ text: line, action });
-    outLines.push(typeof data.result === "string" ? data.result : String(data.result ?? ""));
-    doneWork += 1;
-    if (onProgress) {
-      onProgress(doneWork, totalWork);
-    }
-  }
-
-  return outLines.join("\n");
-}
-
-function stripEdgePunctuation(token) {
-  const s = String(token || "");
-  const m = s.match(/^([^\u0621-\u064A\u064B-\u065F\u0670]*)([\s\S]*?)([^\u0621-\u064A\u064B-\u065F\u0670]*)$/);
-  if (!m || !m[2]) return { lead: s, core: "", tail: "" };
-  return { lead: m[1], core: m[2], tail: m[3] };
 }
 
 function countArabicLetters(str) {
@@ -598,7 +466,15 @@ function countArabicLetters(str) {
   return matches ? matches.length : 0;
 }
 
-function needsAiRepair(token, { action = "Tashkeel2", lastMark = true } = {}) {
+function needsAiRepair(tokenOrText, { action = "Tashkeel2", confidence = null } = {}) {
+  const token = typeof tokenOrText === "string" ? tokenOrText : tokenOrText?.chosen || "";
+  const conf =
+    typeof confidence === "number"
+      ? confidence
+      : typeof tokenOrText?.confidence === "number"
+        ? tokenOrText.confidence
+        : null;
+
   const { core } = stripEdgePunctuation(token);
   if (!core) return false;
   const letterCount = countArabicLetters(core);
@@ -619,35 +495,14 @@ function needsAiRepair(token, { action = "Tashkeel2", lastMark = true } = {}) {
     return true;
   }
 
-  // Zero harakat on an Arabic word of 2+ letters -> missed/unknown in Mishkal dictionary
+  // Zero harakat on an Arabic word of 2+ letters
   if (!hasAnyHarakat(core)) {
     return true;
   }
 
-  // In Full Tashkeel mode, catch partially-recognized words where half or more non-madd consonants lack marks
-  if (action === "Tashkeel2" && letterCount >= 4) {
-    const bareLetters = [...stripAllHarakat(core)].filter((ch) => isArabicLetter(ch));
-    const markUnits = [];
-    for (const ch of core) {
-      if (HARAKAT_MARKS.has(ch)) {
-        if (markUnits.length > 0) markUnits[markUnits.length - 1].marks += ch;
-      } else if (isArabicLetter(ch)) {
-        markUnits.push({ ch, marks: "" });
-      }
-    }
-    const checkUnits = lastMark ? markUnits : markUnits.slice(0, -1);
-    const isRelevant = (u, idx) => {
-      if (u.ch === "ا" || u.ch === "ى" || u.ch === "و" || u.ch === "ي") return false;
-      if (idx === 1 && bareLetters[0] === "ا" && u.ch === "ل") return false;
-      return true;
-    };
-    const relevant = checkUnits.filter(isRelevant);
-    if (relevant.length >= 3) {
-      const unmarked = relevant.filter((u) => !u.marks).length;
-      if (unmarked / relevant.length >= 0.5) {
-        return true;
-      }
-    }
+  // Ichkil neural confidence check (calibrated: < 0.75 catches real errors & typos with near-0 false positives)
+  if ((action === "Tashkeel2" || action === "Tashkeel" || action === "ReduceTashkeel") && conf !== null && conf < AI_CONFIDENCE_THRESHOLD) {
+    return true;
   }
 
   return false;
@@ -666,15 +521,15 @@ function buildAiRepairPrompt(action, lastMark) {
     action === "ReduceTashkeel"
       ? "Apply reduced/essential Arabic harakat only (shadda, tanwin, disambiguating vowels)."
       : lastMark
-        ? "Apply full Mushaf-style Arabic harakat including accurate final-letter i'rab."
+        ? "Apply full Arabic harakat including accurate final-letter i'rab."
         : "Apply full Arabic harakat inside each word, omitting final-letter i'rab.";
 
   return (
     "You are an expert Arabic proofreader and linguist. " +
-    "You will receive a JSON array of ONLY the Arabic words that an offline engine left unvocalized, misspelled, or corrupted, each with short context (ctx). " +
+    "You will receive a JSON array of ONLY the Arabic words that an offline neural diacritizer (Ichkil) flagged with low confidence, missing harakat, or typo/OCR issues, each with short context (ctx). " +
     "For each item {i, w, ctx}: fix any typo/OCR error if present and diacritize w accurately using ctx. " +
     modeRule + " " +
-    "If w is a valid proper noun, loanword, or cannot be corrected, return it accurately vocalized or unchanged. " +
+    "If w is a valid proper noun, loanword, or already correct, return it accurately vocalized or unchanged. " +
     "Return ONLY a strict JSON array: [{\"i\":0,\"f\":\"fixed_word\"}]. No explanations, no markdown fences, no extra text."
   );
 }
@@ -725,7 +580,6 @@ async function listGeminiModels(apiKey) {
         !name.includes("computer-use")
     );
 
-  // Order: standard flash models first, then flash-lite, then pro
   const flash = candidates.filter((n) => n.includes("flash") && !n.includes("lite")).sort().reverse();
   const lite = candidates.filter((n) => n.includes("flash") && n.includes("lite")).sort().reverse();
   const rest = candidates.filter((n) => !n.includes("flash")).sort().reverse();
@@ -813,7 +667,6 @@ async function callAiRepairBatch(items, action, lastMark, aiConfig) {
     return { fixes: parseAiRepairJson(out), totalTokens };
   }
 
-  // OpenAI-compatible
   const baseUrl = String(aiConfig?.baseUrl || "https://api.openai.com/v1")
     .trim()
     .replace(/\/+$/, "");
@@ -867,7 +720,7 @@ async function runHybridAiRepairOnResult({
   onRepairProgress,
 }) {
   const hasInteractiveTokens = Array.isArray(lines) && lines.length > 0;
-  const targets = []; // { lineIdx, tokIdx, word, ctx, isPlainSlot }
+  const targets = [];
   let totalWords = 0;
 
   let splitPlainLines = null;
@@ -876,9 +729,10 @@ async function runHybridAiRepairOnResult({
       const tokens = lines[lineIdx];
       const rawWords = tokens.map((t) => String(t.chosen || ""));
       for (let tokIdx = 0; tokIdx < tokens.length; tokIdx++) {
+        const tok = tokens[tokIdx];
         const w = rawWords[tokIdx];
         if (countArabicLetters(w) > 0) totalWords += 1;
-        if (needsAiRepair(w, { action, lastMark })) {
+        if (needsAiRepair(tok, { action })) {
           targets.push({
             lineIdx,
             tokIdx,
@@ -903,7 +757,7 @@ async function runHybridAiRepairOnResult({
       for (let wi = 0; wi < wordIndices.length; wi++) {
         const w = wordTexts[wi];
         if (countArabicLetters(w) > 0) totalWords += 1;
-        if (needsAiRepair(w, { action, lastMark })) {
+        if (needsAiRepair(w, { action })) {
           targets.push({
             lineIdx,
             tokIdx: wordIndices[wi],
@@ -966,6 +820,7 @@ async function runHybridAiRepairOnResult({
           tok.original = oldWord;
           tok.chosen = updatedWord;
           tok.aiFixed = true;
+          tok.lowConf = false;
           tok.suggest = Array.from(new Set([updatedWord, oldWord, ...(tok.suggest || [])]));
           repairedCount += 1;
         }
@@ -986,16 +841,7 @@ async function runHybridAiRepairOnResult({
 
   let updatedPlainText = plainText;
   if (hasInteractiveTokens) {
-    updatedPlainText = lines
-      .map((tokens) =>
-        tokens
-          .map((t) => t.chosen)
-          .join(" ")
-          .replace(/\s+([.,!?;:،؛؟])/g, "$1")
-          .replace(/\*\*\s+/g, "**")
-          .replace(/\s+\*\*/g, "**")
-      )
-      .join("\n");
+    updatedPlainText = lines.map((tokens) => tokens.map((t) => t.chosen).join(" ")).join("\n");
   } else if (splitPlainLines) {
     updatedPlainText = splitPlainLines.map((parts) => parts.join("")).join("\n");
   }
@@ -1040,8 +886,8 @@ async function generatePdfBuffer(text) {
   }
 
   const stamp = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-  const tmpHtml = path.join(os.tmpdir(), `mishkal_${stamp}.html`);
-  const tmpPdf = path.join(os.tmpdir(), `mishkal_${stamp}.pdf`);
+  const tmpHtml = path.join(os.tmpdir(), `harakat_${stamp}.html`);
+  const tmpPdf = path.join(os.tmpdir(), `harakat_${stamp}.pdf`);
 
   const paragraphs = text
     .split(/\r?\n/)
@@ -1143,16 +989,44 @@ async function generateDocxBuffer(text) {
   return Packer.toBuffer(doc);
 }
 
+async function runCoreAction(text, action, lastMark, onProgress) {
+  if (action === "StripHarakat") {
+    return { plainText: stripAllHarakat(text), lines: [], largeFileMode: false, engine: "ichkil-onnx" };
+  }
+  if (action === "Normalize") {
+    return { plainText: normalizeArabicText(text), lines: [], largeFileMode: false, engine: "ichkil-onnx" };
+  }
+  const { rawLines, totalWork } = splitIntoChunks(text);
+  const includeTokens = totalWork <= 120;
+  const { lines, plainText } = await processIchkilLines(
+    rawLines,
+    action,
+    lastMark,
+    onProgress,
+    includeTokens
+  );
+  return {
+    lines,
+    plainText,
+    largeFileMode: !includeTokens,
+    engine: "ichkil-onnx",
+  };
+}
+
 const server = http.createServer(async (req, res) => {
   const urlPath = (req.url || "/").split("?")[0];
 
   if (req.method === "GET" && urlPath === "/api/health") {
-    const alive = await isMishkalWebAlive();
-    const hasDir = fs.existsSync(MISHKAL_DIR);
+    const hasLocalModel =
+      fs.existsSync(path.join(MODEL_DIR, "model.onnx")) &&
+      fs.existsSync(path.join(MODEL_DIR, "config.json"));
     sendJson(res, 200, {
-      ok: hasDir,
-      engineReady: alive,
-      mishkalDir: MISHKAL_DIR,
+      ok: true,
+      engineReady: Boolean(ichkilEngine),
+      engine: "ichkil-onnx",
+      modelSource: ichkilEngine?.source || (hasLocalModel ? "local" : "remote-cache"),
+      modelVersion: ichkilEngine?.modelVersion || "0.3.0",
+      modelDir: MODEL_DIR,
     });
     return;
   }
@@ -1230,7 +1104,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": "application/x-ndjson; charset=utf-8",
       "Cache-Control": "no-cache",
-      "Connection": "keep-alive",
+      Connection: "keep-alive",
     });
 
     const writeEvent = (obj) => {
@@ -1242,8 +1116,7 @@ const server = http.createServer(async (req, res) => {
       const text = typeof body.text === "string" ? body.text : "";
       const action = typeof body.action === "string" ? body.action : "Tashkeel2";
       const lastMark = body.lastMark !== false;
-      const mushafStyle = body.mushafStyle !== false;
-      const engine = body.engine === "ai" ? "ai" : "mishkal";
+      const engine = body.engine === "ai" ? "ai" : "ichkil";
       const aiConfig = body.aiConfig || {};
 
       if (!text.trim()) {
@@ -1252,21 +1125,15 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      const allowed = new Set([
-        "Tashkeel2",
-        "Tashkeel",
-        "ReduceTashkeel",
-        "StripHarakat",
-        "Normalize",
-      ]);
+      const allowed = new Set(["Tashkeel2", "Tashkeel", "ReduceTashkeel", "StripHarakat", "Normalize"]);
       if (!allowed.has(action)) {
         writeEvent({ type: "error", error: `Unsupported action: ${action}` });
         res.end();
         return;
       }
 
-      const { rawLines, totalWork } = splitIntoChunks(text);
-      writeEvent({ type: "progress", phase: "mishkal", done: 0, total: totalWork || 1, percent: 0 });
+      const { totalWork } = splitIntoChunks(text);
+      writeEvent({ type: "progress", phase: "ichkil", done: 0, total: totalWork || 1, percent: 0 });
 
       const wantHybridAi =
         engine === "ai" &&
@@ -1278,96 +1145,49 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      const sendMishkalProgress = (done, total) => {
+      const onBaseProgress = (done, total) => {
         const ratio = wantHybridAi ? 0.8 : 1;
         const percent = Math.min(wantHybridAi ? 80 : 100, Math.round((done / total) * 100 * ratio));
-        writeEvent({ type: "progress", phase: "mishkal", done, total, percent });
+        writeEvent({ type: "progress", phase: "ichkil", done, total, percent });
       };
 
-      const finalizeHybridIfNeeded = async (resultPayload) => {
-        if (!wantHybridAi) {
-          writeEvent({ type: "result", action, ...resultPayload });
-          return;
-        }
-        const repaired = await runHybridAiRepairOnResult({
-          lines: resultPayload.lines || [],
-          plainText: resultPayload.plainText || "",
-          action,
-          lastMark,
-          aiConfig,
-          onRepairProgress: (done, total, flaggedCount) => {
-            const percent = 80 + Math.round((done / Math.max(1, total)) * 20);
-            writeEvent({
-              type: "progress",
-              phase: "ai-repair",
-              done,
-              total,
-              flaggedCount,
-              percent: Math.min(100, percent),
-            });
-          },
-        });
-        writeEvent({
-          type: "result",
-          action,
-          lines: repaired.lines,
-          plainText: repaired.plainText,
-          largeFileMode: resultPayload.largeFileMode,
-          engine: "hybrid",
-          baseEngine: resultPayload.engine,
-          aiStats: repaired.aiStats,
-          ...(resultPayload.warning ? { warning: resultPayload.warning } : {}),
-        });
-      };
+      const baseResult = await runCoreAction(text, action, lastMark, onBaseProgress);
 
-      let baseResult;
-      try {
-        if (action === "Tashkeel2") {
-          const includeTokens = totalWork <= 120;
-          const { lines, plainText } = await processTashkeel2Lines(
-            rawLines,
-            lastMark,
-            sendMishkalProgress,
-            includeTokens,
-            mushafStyle
-          );
-          baseResult = {
-            lines,
-            plainText,
-            largeFileMode: !includeTokens,
-            engine: "webserver",
-          };
-        } else {
-          const plainText = await processLineActionStream(rawLines, action, sendMishkalProgress);
-          baseResult = { plainText, lines: [], engine: "webserver" };
-        }
-      } catch (webErr) {
-        if (
-          action === "Tashkeel2" ||
-          action === "Tashkeel" ||
-          action === "ReduceTashkeel" ||
-          action === "StripHarakat"
-        ) {
-          const fallbackText = await runMishkalConsoleFallback(text, action);
-          writeEvent({
-            type: "progress",
-            phase: "mishkal",
-            done: totalWork || 1,
-            total: totalWork || 1,
-            percent: wantHybridAi ? 80 : 100,
-          });
-          baseResult = {
-            plainText: fallbackText,
-            lines: [],
-            engine: "console-fallback",
-            warning: webErr.message,
-          };
-        } else {
-          throw webErr;
-        }
+      if (!wantHybridAi) {
+        writeEvent({ type: "result", action, ...baseResult });
+        res.end();
+        return;
       }
 
-      await finalizeHybridIfNeeded(baseResult);
+      const repaired = await runHybridAiRepairOnResult({
+        lines: baseResult.lines || [],
+        plainText: baseResult.plainText || "",
+        action,
+        lastMark,
+        aiConfig,
+        onRepairProgress: (done, total, flaggedCount) => {
+          const percent = 80 + Math.round((done / Math.max(1, total)) * 20);
+          writeEvent({
+            type: "progress",
+            phase: "ai-repair",
+            done,
+            total,
+            flaggedCount,
+            percent: Math.min(100, percent),
+          });
+        },
+      });
+
+      writeEvent({
+        type: "result",
+        action,
+        lines: repaired.lines,
+        plainText: repaired.plainText,
+        largeFileMode: baseResult.largeFileMode,
+        engine: "hybrid",
+        baseEngine: baseResult.engine,
+        aiStats: repaired.aiStats,
+      });
       res.end();
       return;
     } catch (err) {
@@ -1383,8 +1203,7 @@ const server = http.createServer(async (req, res) => {
       const text = typeof body.text === "string" ? body.text : "";
       const action = typeof body.action === "string" ? body.action : "Tashkeel2";
       const lastMark = body.lastMark !== false;
-      const mushafStyle = body.mushafStyle !== false;
-      const engine = body.engine === "ai" ? "ai" : "mishkal";
+      const engine = body.engine === "ai" ? "ai" : "ichkil";
       const aiConfig = body.aiConfig || {};
 
       if (!text.trim()) {
@@ -1392,92 +1211,38 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      const allowed = new Set([
-        "Tashkeel2",
-        "Tashkeel",
-        "ReduceTashkeel",
-        "StripHarakat",
-        "Normalize",
-      ]);
+      const allowed = new Set(["Tashkeel2", "Tashkeel", "ReduceTashkeel", "StripHarakat", "Normalize"]);
       if (!allowed.has(action)) {
         sendJson(res, 400, { error: `Unsupported action: ${action}` });
         return;
       }
 
-      try {
-        if (action === "Tashkeel2") {
-          const rawLines = text.split(/\r?\n/);
-          const lines = [];
-          for (let i = 0; i < rawLines.length; i++) {
-            const line = rawLines[i];
-            if (!line.trim()) {
-              lines.push([]);
-              continue;
-            }
-            const data = await callMishkalAjax({
-              text: line,
-              action: "Tashkeel2",
-              order: String(i),
-            });
-            const tokens = Array.isArray(data.result) ? data.result : [];
-            const processed = tokens.map((t) => {
-              const rawChosen = String(t.chosen || "").replace(/~+/g, "");
-              const chosen = lastMark ? rawChosen : stripLastMarkFromWord(rawChosen);
-              const suggestList = String(t.suggest || "")
-                .split(";")
-                .map((s) => s.replace(/~+/g, "").trim())
-                .map((s) => (lastMark ? s : stripLastMarkFromWord(s)))
-                .filter(Boolean);
-              const uniqueSuggest = Array.from(new Set([chosen, ...suggestList])).filter(Boolean);
-              return {
-                chosen,
-                suggest: uniqueSuggest,
-              };
-            });
-            lines.push(processed);
-          }
+      const baseResult = await runCoreAction(text, action, lastMark, null);
+      const wantHybridAi =
+        engine === "ai" &&
+        (action === "Tashkeel2" || action === "Tashkeel" || action === "ReduceTashkeel");
 
-          const plainText = lines
-            .map((tokens) =>
-              tokens
-                .map((t) => t.chosen)
-                .join(" ")
-                .replace(/\s+([.,!?;:،؛؟])/g, "$1")
-            )
-            .join("\n");
-
-          sendJson(res, 200, { action, lines, plainText, engine: "webserver" });
-          return;
-        }
-
-        const data = await callMishkalAjax({ text, action });
-        const resultText = typeof data.result === "string" ? data.result : String(data.result ?? "");
+      if (wantHybridAi) {
+        const repaired = await runHybridAiRepairOnResult({
+          lines: baseResult.lines || [],
+          plainText: baseResult.plainText || "",
+          action,
+          lastMark,
+          aiConfig,
+        });
         sendJson(res, 200, {
           action,
-          plainText: resultText,
-          lines: [],
-          engine: "webserver",
+          lines: repaired.lines,
+          plainText: repaired.plainText,
+          engine: "hybrid",
+          baseEngine: baseResult.engine,
+          aiStats: repaired.aiStats,
         });
         return;
-      } catch (webErr) {
-        if (
-          action === "Tashkeel2" ||
-          action === "Tashkeel" ||
-          action === "ReduceTashkeel" ||
-          action === "StripHarakat"
-        ) {
-          const fallbackText = await runMishkalConsoleFallback(text, action);
-          sendJson(res, 200, {
-            action,
-            plainText: fallbackText,
-            lines: [],
-            engine: "console-fallback",
-            warning: webErr.message,
-          });
-          return;
-        }
-        throw webErr;
       }
+
+      sendJson(res, 200, { action, ...baseResult });
+      return;
     } catch (err) {
       sendJson(res, 500, { error: err.message || "Internal server error" });
     }
@@ -1498,12 +1263,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 function shutdown() {
-  if (mishkalProcess && !mishkalProcess.killed) {
-    try {
-      mishkalProcess.kill();
-    } catch {
-      // ignore
-    }
+  if (ichkilEngine?.session?.release) {
+    ichkilEngine.session.release().catch(() => {});
   }
   process.exit(0);
 }
@@ -1536,12 +1297,12 @@ server.headersTimeout = 0;
 
 server.listen(PORT, "127.0.0.1", () => {
   const appUrl = `http://127.0.0.1:${PORT}`;
-  console.log(`Harakat Tashkeel running at ${appUrl}`);
+  console.log(`Harakat Tashkeel v1.1.0 (Ichkil ONNX) running at ${appUrl}`);
   console.log("Close this window to stop the app.");
   if (SHOULD_OPEN) {
     openBrowser(appUrl);
   }
-  ensureMishkalWeb()
-    .then(() => console.log("Mishkal engine ready on port 8080"))
-    .catch((err) => console.warn("Mishkal warmup note:", err.message));
+  ensureIchkilEngine()
+    .then((e) => console.log(`Ichkil ONNX v${e.modelVersion} ready (${e.source}: ${e.onnxPath})`))
+    .catch((err) => console.warn("Ichkil warmup note:", err.message));
 });

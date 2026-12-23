@@ -1,9 +1,9 @@
 # Dependencies
 node_modules/
 
-# Bundled portable runtime & upstream Mishkal engine binaries
+# Bundled portable runtime & local ONNX model binaries
 runtime/
-mishkal-engine/
+models/
 *.zip
 *.exe
 
