@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Harakat Tashkeel: Arabic Diacritizer &amp; Pemberi Harakat</title>
+  <meta name="description" content="Add Arabic harakat (tashkeel / diacritics) automatically offline with Mishkal or online with your own AI API. Aplikasi pemberi harakat Arab otomatis untuk teks, Word, dan PDF." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">تَشْكِيل</div>
+        <div>
+          <h1 data-i18n="appTitle">Harakat Tashkeel</h1>
+          <p class="subtitle" data-i18n="appSubtitle">Arabic Diacritizer &amp; Vowelizer (Mishkal + AI API)</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="engine-switch" role="group" aria-label="Diacritization Engine">
+          <button type="button" class="engine-btn active" data-engine="mishkal" data-i18n="engineOffline">Offline (Mishkal)</button>
+          <button type="button" class="engine-btn" data-engine="ai" data-i18n="engineOnline">Hybrid (Mishkal + AI)</button>
+        </div>
+
+        <button type="button" id="aiSettingsBtn" class="tool-btn" data-i18n="btnApiSettings">API Settings</button>
+
+        <div id="engineStatus" class="status-pill status-checking" title="Mishkal Engine Status">
+          <span class="status-dot"></span>
+          <span id="engineStatusText" data-i18n="statusChecking">Checking engine...</span>
+        </div>
+
+        <div class="lang-switch" role="group" aria-label="UI Language">
+          <button type="button" class="lang-btn active" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="id">ID</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Quick Samples -->
+    <section class="samples-bar" aria-label="Sample Texts">
+      <span class="samples-label" data-i18n="samplesLabel">Try a sample:</span>
+      <div class="samples-list">
+        <button type="button" class="chip-btn" data-sample="greeting" data-i18n="sampleGreeting">Greeting</button>
+        <button type="button" class="chip-btn" data-sample="proverb" data-i18n="sampleProverb">Wisdom</button>
+        <button type="button" class="chip-btn" data-sample="news" data-i18n="sampleNews">Modern News</button>
+        <button type="button" class="chip-btn" data-sample="classical" data-i18n="sampleClassical">Classical Prose</button>
+      </div>
+    </section>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Input Panel -->
+      <section class="panel input-panel">
+        <div class="panel-header">
+          <div>
+            <h2 data-i18n="inputTitle">Arabic Input</h2>
+            <span id="inputStats" class="stats-text">0 words · 0 chars</span>
+          </div>
+          <div class="panel-tools">
+            <label class="tool-btn file-label" title="Upload .txt, .md, .docx, or .pdf file">
+              <input type="file" id="fileInput" accept=".txt,.md,.docx,.pdf,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf" hidden />
+              <span data-i18n="btnUpload">Upload File</span>
+            </label>
+            <button type="button" id="pasteBtn" class="tool-btn" data-i18n="btnPaste">Paste</button>
+            <button type="button" id="clearBtn" class="tool-btn" data-i18n="btnClear">Clear</button>
+          </div>
+        </div>
+
+        <textarea
+          id="inputText"
+          class="arabic-textarea"
+          dir="rtl"
+          lang="ar"
+          spellcheck="false"
+          data-i18n-placeholder="inputPlaceholder"
+          placeholder="Type or paste Arabic text without harakat here..."
+        ></textarea>
+
+        <!-- Mode Selector -->
+        <div class="controls-section">
+          <div class="mode-group" role="radiogroup" aria-label="Tashkeel Mode">
+            <button type="button" class="mode-btn active" data-mode="Tashkeel2">
+              <strong data-i18n="modeFull">Full Tashkeel</strong>
+              <span data-i18n="modeFullDesc">All vowel marks + word suggestions</span>
+            </button>
+            <button type="button" class="mode-btn" data-mode="ReduceTashkeel">
+              <strong data-i18n="modeReduced">Reduced</strong>
+              <span data-i18n="modeReducedDesc">Essential harakat only</span>
+            </button>
+            <button type="button" class="mode-btn" data-mode="StripHarakat">
+              <strong data-i18n="modeStrip">Strip Harakat</strong>
+              <span data-i18n="modeStripDesc">Remove all diacritics</span>
+            </button>
+            <button type="button" class="mode-btn" data-mode="Normalize">
+              <strong data-i18n="modeNormalize">Normalize</strong>
+              <span data-i18n="modeNormalizeDesc">Standardize hamza & alef</span>
+            </button>
+          </div>
+
+          <div class="submit-row">
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <label class="checkbox-label" id="lastMarkWrapper">
+                <input type="checkbox" id="lastMarkCheck" checked />
+                <span data-i18n="optLastMark">Vocalize word endings (I'rab)</span>
+              </label>
+              <label class="checkbox-label" id="mushafStyleWrapper">
+                <input type="checkbox" id="mushafStyleCheck" checked />
+                <span data-i18n="optMushafStyle">Complete missing harakat (Mushaf ID style)</span>
+              </label>
+            </div>
+
+            <button type="button" id="processBtn" class="primary-btn">
+              <span class="btn-spinner" id="btnSpinner" hidden></span>
+              <span id="processBtnText" data-i18n="btnProcess">Add Harakat</span>
+              <kbd>Ctrl+Enter</kbd>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Output Panel -->
+      <section class="panel output-panel">
+        <div class="panel-header">
+          <div>
+            <h2 data-i18n="outputTitle">Vocalized Result</h2>
+            <span id="outputHint" class="stats-text" data-i18n="outputHintIdle">Result will appear here</span>
+          </div>
+          <div class="panel-tools">
+            <div class="font-controls" title="Adjust Arabic font size">
+              <button type="button" id="fontDecBtn" class="tool-btn icon-btn" aria-label="Decrease font size">A-</button>
+              <button type="button" id="fontIncBtn" class="tool-btn icon-btn" aria-label="Increase font size">A+</button>
+            </div>
+            <button type="button" id="moveToInputBtn" class="tool-btn" data-i18n="btnMoveToInput" disabled>Use as Input</button>
+            <button type="button" id="downloadTxtBtn" class="tool-btn" data-i18n="btnDownloadTxt" disabled>.txt</button>
+            <button type="button" id="downloadMdBtn" class="tool-btn" data-i18n="btnDownloadMd" disabled>.md</button>
+            <button type="button" id="downloadDocxBtn" class="tool-btn" data-i18n="btnDownloadDocx" disabled>Word</button>
+            <button type="button" id="downloadPdfBtn" class="tool-btn" data-i18n="btnDownloadPdf" disabled>PDF</button>
+            <button type="button" id="copyBtn" class="tool-btn accent-tool" data-i18n="btnCopy" disabled>Copy</button>
+          </div>
+        </div>
+
+        <div id="progressPanel" class="progress-panel" hidden>
+          <div class="progress-meta">
+            <span id="progressLabel" data-i18n="progressLabel">Processing...</span>
+            <span id="progressPercent" class="progress-percent">0%</span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="progressBarFill" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <div id="outputBox" class="output-box" dir="rtl" lang="ar">
+          <div class="empty-state" dir="ltr">
+            <div class="empty-arabic" lang="ar" dir="rtl">السَّلَامُ عَلَيْكُمْ</div>
+            <p data-i18n="emptyStateText">Enter Arabic text on the left and click "Add Harakat" to see the diacritized result.</p>
+          </div>
+        </div>
+
+        <div id="interactiveBanner" class="interactive-banner" hidden>
+          <span data-i18n="interactiveTip">Tip: Click any word above to pick alternative harakat or edit it manually.</span>
+        </div>
+      </section>
+    </main>
+
+    <!-- Simple 3-step guide -->
+    <footer class="guide-bar">
+      <div class="guide-item">
+        <span class="step-num">1</span>
+        <span data-i18n="guideStep1">Paste Arabic text or pick a sample above.</span>
+      </div>
+      <div class="guide-item">
+        <span class="step-num">2</span>
+        <span data-i18n="guideStep2">Choose Full or Reduced Tashkeel and click Add Harakat.</span>
+      </div>
+      <div class="guide-item">
+        <span class="step-num">3</span>
+        <span data-i18n="guideStep3">Click any word to adjust its harakat, then Copy or Download.</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Word Suggestion Popover -->
+  <div id="wordPopover" class="word-popover" hidden role="dialog" aria-label="Word Harakat Options">
+    <div class="popover-header">
+      <span data-i18n="popoverTitle">Choose Harakat</span>
+      <button type="button" id="closePopoverBtn" class="close-popover" aria-label="Close">&times;</button>
+    </div>
+    <div id="popoverAiNote" class="popover-ai-note" hidden></div>
+    <div id="popoverSuggestions" class="popover-suggestions"></div>
+    <div class="popover-custom">
+      <input type="text" id="customWordInput" dir="rtl" lang="ar" />
+      <button type="button" id="applyCustomWordBtn" data-i18n="popoverApply">Apply</button>
+    </div>
+  </div>
+
+  <!-- AI API Settings Modal -->
+  <div id="aiModalBackdrop" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
+      <div class="modal-header">
+        <h3 id="aiModalTitle" data-i18n="aiModalTitle">Hybrid AI Repair Settings (BYOK)</h3>
+        <button type="button" id="closeAiModalBtn" class="close-popover" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc" data-i18n="aiModalDesc">
+          Offline Mishkal runs first for free (0 tokens). Your AI API key is only used to inspect and fix misspelled, corrupted, or unregistered words left unvocalized by Mishkal, keeping token usage minimal. Your API key is stored locally in your browser.
+        </p>
+
+        <label class="field-label">
+          <span data-i18n="aiProviderLabel">Provider</span>
+          <select id="aiProviderSelect" class="field-input">
+            <option value="gemini">Google Gemini (aistudio.google.com)</option>
+            <option value="openai">OpenAI / Compatible (OpenAI, Groq, OpenRouter)</option>
+          </select>
+        </label>
+
+        <label class="field-label" id="aiBaseUrlField" hidden>
+          <span data-i18n="aiBaseUrlLabel">Base URL</span>
+          <input type="url" id="aiBaseUrlInput" class="field-input" placeholder="https://api.openai.com/v1" />
+        </label>
+
+        <label class="field-label">
+          <span data-i18n="aiModelLabel">Model</span>
+          <input type="text" id="aiModelInput" class="field-input" placeholder="gemini-3-flash" />
+        </label>
+
+        <label class="field-label">
+          <span data-i18n="aiKeyLabel">API Key</span>
+          <input type="password" id="aiKeyInput" class="field-input" placeholder="Paste your API key here..." />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="saveAiSettingsBtn" class="primary-btn" data-i18n="btnSaveSettings">Save &amp; Use Hybrid AI</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

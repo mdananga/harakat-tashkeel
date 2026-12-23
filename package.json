@@ -1,0 +1,37 @@
+{
+  "name": "harakat-tashkeel",
+  "version": "1.0.0",
+  "description": "Bilingual (EN/ID) Arabic diacritizer and automatic harakat web app combining offline Mishkal with token-saving Hybrid BYOK AI word repair.",
+  "keywords": [
+    "arabic",
+    "harakat",
+    "tashkeel",
+    "diacritizer",
+    "diacritization",
+    "vowelizer",
+    "mishkal",
+    "pemberi-harakat",
+    "harakat-otomatis",
+    "arabic-nlp",
+    "byok",
+    "indonesia"
+  ],
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mdananga/harakat-tashkeel.git"
+  },
+  "homepage": "https://github.com/mdananga/harakat-tashkeel#readme",
+  "bugs": {
+    "url": "https://github.com/mdananga/harakat-tashkeel/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "docx": "^9.16.0",
+    "mammoth": "^1.13.0",
+    "pdf-parse": "^2.4.5"
+  }
+}
