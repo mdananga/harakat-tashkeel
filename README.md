@@ -49,7 +49,7 @@ Tidak perlu bingung mencari tombol di menu GitHub. **Langsung klik salah satu to
 
 | Perangkat | Link Download Langsung | Ukuran | Keterangan |
 | :--- | :--- | :---: | :--- |
-| **Laptop / PC Windows (disarankan)** | [**Download Windows Portable ZIP (v1.1.0)**](https://github.com/mdananga/harakat-tashkeel/releases/download/v1.1.0/harakat-tashkeel-portable-win.zip) | 107,2 MB | Tanpa instalasi Node.js atau Python. Tinggal ekstrak lalu jalankan. |
+| **Laptop / PC Windows (disarankan)** | [**Download Windows Portable ZIP (v1.1.0)**](https://github.com/mdananga/harakat-tashkeel/releases/download/v1.1.0/harakat-tashkeel-portable-win.zip) | 95,3 MB | Tanpa instalasi Node.js atau Python. Tinggal ekstrak lalu jalankan. |
 | **HP Android modern (disarankan)** | [**Download APK Android `arm64-v8a` (v1.0.4)**](https://github.com/mdananga/harakat-tashkeel-android/releases/download/v1.0.4/harakat-tashkeel-v1.0.4-arm64-v8a.apk) | 35,1 MB | Untuk hampir semua HP Android keluaran sekarang (64-bit). Ada OCR kamera foto kitab. |
 | HP Android lama | [Download APK Android `armeabi-v7a` (v1.0.4)](https://github.com/mdananga/harakat-tashkeel-android/releases/download/v1.0.4/harakat-tashkeel-v1.0.4-armeabi-v7a.apk) | 34,4 MB | Untuk HP Android lama (32-bit). |
 | Emulator Android di PC | [Download APK Android `x86_64` (v1.0.4)](https://github.com/mdananga/harakat-tashkeel-android/releases/download/v1.0.4/harakat-tashkeel-v1.0.4-x86_64.apk) | 36,1 MB | Untuk emulator Android di komputer. |
@@ -133,7 +133,7 @@ Looking for the mobile app with camera OCR? See **[Harakat Tashkeel Android](htt
 
 ### Easy Downloads (Non-Technical Users)
 
-- **Windows Portable ZIP (`v1.1.0`, 107.2 MB, recommended for PC):** [Download `harakat-tashkeel-portable-win.zip`](https://github.com/mdananga/harakat-tashkeel/releases/download/v1.1.0/harakat-tashkeel-portable-win.zip) (extract and double-click `Harakat-Tashkeel.bat`, no Node.js or Python needed)
+- **Windows Portable ZIP (`v1.1.0`, 95.3 MB, recommended for PC):** [Download `harakat-tashkeel-portable-win.zip`](https://github.com/mdananga/harakat-tashkeel/releases/download/v1.1.0/harakat-tashkeel-portable-win.zip) (extract and double-click `Harakat-Tashkeel.bat`, no Node.js or Python needed)
 - **Android APK `arm64-v8a` (`v1.0.4`, 35.1 MB, recommended for modern phones):** [Download `harakat-tashkeel-v1.0.4-arm64-v8a.apk`](https://github.com/mdananga/harakat-tashkeel-android/releases/download/v1.0.4/harakat-tashkeel-v1.0.4-arm64-v8a.apk)
 - **Older Android (`armeabi-v7a`, 34.4 MB):** [Download APK](https://github.com/mdananga/harakat-tashkeel-android/releases/download/v1.0.4/harakat-tashkeel-v1.0.4-armeabi-v7a.apk) | **Android emulator (`x86_64`, 36.1 MB):** [Download APK](https://github.com/mdananga/harakat-tashkeel-android/releases/download/v1.0.4/harakat-tashkeel-v1.0.4-x86_64.apk)
 
