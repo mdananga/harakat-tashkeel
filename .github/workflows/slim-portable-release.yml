@@ -1,0 +1,95 @@
+name: Slim Portable Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag containing the portable ZIP
+        required: true
+        default: v1.1.0
+        type: string
+      asset_name:
+        description: Portable ZIP asset filename to slim and replace
+        required: true
+        default: harakat-tashkeel-portable-win.zip
+        type: string
+      remove_directml:
+        description: Also remove DirectML.dll (opt-in; verify on Windows)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  slim-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          mkdir -p work/dl work/app
+          gh release download "$TAG" --pattern "$ASSET_NAME" --dir work/dl
+          ORIG_BYTES=$(stat -c%s "work/dl/$ASSET_NAME")
+          echo "ORIG_BYTES=$ORIG_BYTES" >> "$GITHUB_ENV"
+          echo "Original ZIP: $ORIG_BYTES bytes"
+
+      - name: Extract, prune safely, and re-zip
+        env:
+          ASSET_NAME: ${{ inputs.asset_name }}
+          REMOVE_DIRECTML: ${{ inputs.remove_directml }}
+        run: |
+          unzip -q "work/dl/$ASSET_NAME" -d work/app
+          ORIG_DIR_MB=$(du -sm work/app | awk '{print $1}')
+
+          EXTRA_ARGS=""
+          if [ "$REMOVE_DIRECTML" = "true" ]; then
+            EXTRA_ARGS="--remove-directml"
+          fi
+          node scripts/prune-portable.mjs work/app $EXTRA_ARGS
+
+          NEW_DIR_MB=$(du -sm work/app | awk '{print $1}')
+          (cd work/app && zip -r -6 -q "../$ASSET_NAME" .)
+          NEW_BYTES=$(stat -c%s "work/$ASSET_NAME")
+
+          echo "NEW_BYTES=$NEW_BYTES" >> "$GITHUB_ENV"
+          echo "ORIG_DIR_MB=$ORIG_DIR_MB" >> "$GITHUB_ENV"
+          echo "NEW_DIR_MB=$NEW_DIR_MB" >> "$GITHUB_ENV"
+          echo "Slim ZIP: $NEW_BYTES bytes"
+
+      - name: Replace release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          gh release upload "$TAG" "work/$ASSET_NAME" --clobber
+
+      - name: Write summary
+        env:
+          TAG: ${{ inputs.tag }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          ORIG_MB=$(awk "BEGIN {printf \"%.2f\", $ORIG_BYTES / 1048576}")
+          NEW_MB=$(awk "BEGIN {printf \"%.2f\", $NEW_BYTES / 1048576}")
+          SAVED_MB=$(awk "BEGIN {printf \"%.2f\", ($ORIG_BYTES - $NEW_BYTES) / 1048576}")
+          {
+            echo "### Slim Portable Release ($TAG)"
+            echo "- Asset: \`$ASSET_NAME\`"
+            echo "- ZIP before: **${ORIG_MB} MB** ($ORIG_BYTES bytes)"
+            echo "- ZIP after: **${NEW_MB} MB** ($NEW_BYTES bytes)"
+            echo "- Saved (ZIP): **${SAVED_MB} MB**"
+            echo "- Extracted: **${ORIG_DIR_MB} MB → ${NEW_DIR_MB} MB**"
+          } >> "$GITHUB_STEP_SUMMARY"
