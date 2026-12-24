@@ -8,20 +8,20 @@
 
 <p>
   <a href="https://github.com/mdananga/harakat-tashkeel/releases/download/v1.1.0/harakat-tashkeel-portable-win.zip">
-    <img src="https://img.shields.io/badge/Download_Windows-v1.1.0_(Portable_ZIP)-0D6E6E?style=for-the-badge&logo=windows&logoColor=white" alt="Download Harakat Tashkeel v1.1.0 Portable untuk Windows" />
+    <img src="https://img.shields.io/badge/Download_Windows-v1.1.0_(Portable_ZIP)-0D6E6E?style=for-the-badge&logo=windows&logoColor=white" alt="Download Harakat Tashkeel v1.1.0 Windows Portable ZIP - offline Arabic diacritizer and pemberi harakat" />
   </a>
   &nbsp;
   <a href="https://github.com/mdananga/harakat-tashkeel-android/releases/download/v1.0.4/harakat-tashkeel-v1.0.4-arm64-v8a.apk">
-    <img src="https://img.shields.io/badge/Download_APK_Android-v1.0.4_(HP_Modern)-1F6F5B?style=for-the-badge&logo=android&logoColor=white" alt="Download APK Harakat Tashkeel Android v1.0.4 arm64-v8a" />
+    <img src="https://img.shields.io/badge/Download_APK_Android-v1.0.4_(Most_Phones)-1F6F5B?style=for-the-badge&logo=android&logoColor=white" alt="Download Harakat Tashkeel Android APK v1.0.4 arm64-v8a - offline Arabic diacritizer with OCR" />
   </a>
 </p>
 
 <p>
   <a href="https://github.com/mdananga/harakat-tashkeel/releases/latest">
-    <img src="https://img.shields.io/github/v/release/mdananga/harakat-tashkeel?label=Windows%2FWeb&color=0D6E6E" alt="Rilis terbaru Harakat Tashkeel Windows dan Web" />
+    <img src="https://img.shields.io/github/v/release/mdananga/harakat-tashkeel?label=Windows%2FWeb&color=0D6E6E" alt="Latest release of Harakat Tashkeel Windows and Web" />
   </a>
   <a href="https://github.com/mdananga/harakat-tashkeel-android">
-    <img src="https://img.shields.io/github/v/release/mdananga/harakat-tashkeel-android?label=Android&color=1F6F5B" alt="Rilis terbaru Harakat Tashkeel Android" />
+    <img src="https://img.shields.io/github/v/release/mdananga/harakat-tashkeel-android?label=Android&color=1F6F5B" alt="Latest release of Harakat Tashkeel Android" />
   </a>
   <a href="https://github.com/Ichkil/ichkil-js">
     <img src="https://img.shields.io/badge/Engine-Ichkil%20ONNX%20v0.3.0-374151.svg" alt="Powered by Ichkil ONNX v0.3.0" />
@@ -81,7 +81,7 @@ Lihat juga [Halaman Rilis Windows/Web](https://github.com/mdananga/harakat-tashk
 
 | Halaman Utama (Offline Ichkil ONNX) | Hasil Harakat Interaktif | Pengaturan Hybrid AI Repair (BYOK) |
 | :---: | :---: | :---: |
-| <img src="./docs/screenshot-home.png" alt="Halaman utama Harakat Tashkeel web dan desktop dengan input teks Arab dan mode offline Ichkil ONNX" width="280" /> | <img src="./docs/screenshot-result.png" alt="Hasil pemberian harakat otomatis Arab gundul dengan penanda kata perlu dicek dan tombol ekspor Word PDF" width="280" /> | <img src="./docs/screenshot-hybrid-ai-settings.png" alt="Modal pengaturan Hybrid AI Repair BYOK untuk Google Gemini dan API kompatibel OpenAI" width="280" /> |
+| <img src="./docs/screenshot-home.png" alt="Harakat Tashkeel web and desktop home screen with Arabic input and offline Ichkil ONNX mode" width="280" /> | <img src="./docs/screenshot-result.png" alt="Vocalized Arabic output (hasil harakat otomatis) with low-confidence highlights and Word/PDF export" width="280" /> | <img src="./docs/screenshot-hybrid-ai-settings.png" alt="Hybrid AI Repair BYOK settings modal for Google Gemini and OpenAI-compatible APIs" width="280" /> |
 | Tempel teks Arab atau unggah `.txt`, `.md`, `.docx`, dan `.pdf`. | Klik kata mana saja untuk memilih alternatif neural atau mengedit harakat manual. | Opsional: masukkan API key Gemini atau OpenAI-compatible Anda sendiri. |
 
 ---
@@ -92,7 +92,7 @@ Ingin memberi harakat teks Arab gundul atau **memindai foto kitab kuning langsun
 
 | Beranda (Default Offline) | OCR Foto Kitab & Crop | Hasil Interaktif |
 | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/mdananga/harakat-tashkeel-android/main/docs/screenshots/01-home-offline.jpg" alt="Pratinjau beranda Harakat Tashkeel Android mode 100 persen offline" width="210" /> | <img src="https://raw.githubusercontent.com/mdananga/harakat-tashkeel-android/main/docs/screenshots/02-camera-ocr.jpg" alt="Pratinjau kamera OCR foto kitab Arab di aplikasi Android Harakat Tashkeel" width="210" /> | <img src="https://raw.githubusercontent.com/mdananga/harakat-tashkeel-android/main/docs/screenshots/03-result-interactive.jpg" alt="Pratinjau hasil harakat interaktif dan tombol ekspor di aplikasi Android Harakat Tashkeel" width="210" /> |
+| <img src="https://raw.githubusercontent.com/mdananga/harakat-tashkeel-android/main/docs/screenshots/01-home-offline.jpg" alt="Harakat Tashkeel Android home screen preview in 100% offline Arabic diacritizer mode" width="210" /> | <img src="https://raw.githubusercontent.com/mdananga/harakat-tashkeel-android/main/docs/screenshots/02-camera-ocr.jpg" alt="Harakat Tashkeel Android camera OCR preview for Arabic book pages with Tesseract Offline" width="210" /> | <img src="https://raw.githubusercontent.com/mdananga/harakat-tashkeel-android/main/docs/screenshots/03-result-interactive.jpg" alt="Harakat Tashkeel Android interactive vocalized Arabic result and export buttons" width="210" /> |
 
 - **Download APK langsung (`arm64-v8a`, `v1.0.4`, 35,1 MB):** [harakat-tashkeel-v1.0.4-arm64-v8a.apk](https://github.com/mdananga/harakat-tashkeel-android/releases/download/v1.0.4/harakat-tashkeel-v1.0.4-arm64-v8a.apk)
 - **Fitur unggulan Android:** Ichkil ONNX `v0.3.0` offline, OCR foto kitab via **Tesseract Offline** (`ara.traineddata`) + opsi Vision AI, bingkai crop kamera, koreksi kata + keypad harakat manual, ekspor PDF Arab RTL (`Amiri`), serta perbaikan AI opsional (proxy gratis atau BYOK).
