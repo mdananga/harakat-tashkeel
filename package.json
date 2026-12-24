@@ -28,7 +28,8 @@
   },
   "type": "module",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "prune:portable": "node scripts/prune-portable.mjs"
   },
   "dependencies": {
     "docx": "^9.16.0",
