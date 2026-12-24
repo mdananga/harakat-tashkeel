@@ -39,9 +39,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           ASSET_NAME: ${{ inputs.asset_name }}
+          REPO: ${{ github.repository }}
         run: |
           mkdir -p work/dl work/app
-          gh release download "$TAG" --pattern "$ASSET_NAME" --dir work/dl
+          echo "Downloading $ASSET_NAME from $REPO release $TAG..."
+          curl -fSL -o "work/dl/$ASSET_NAME" "https://github.com/${REPO}/releases/download/${TAG}/${ASSET_NAME}"
           ORIG_BYTES=$(stat -c%s "work/dl/$ASSET_NAME")
           echo "ORIG_BYTES=$ORIG_BYTES" >> "$GITHUB_ENV"
           echo "Original ZIP: $ORIG_BYTES bytes"
@@ -74,8 +76,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           ASSET_NAME: ${{ inputs.asset_name }}
+          REPO: ${{ github.repository }}
         run: |
-          gh release upload "$TAG" "work/$ASSET_NAME" --clobber
+          gh release upload "$TAG" "work/$ASSET_NAME" --repo "$REPO" --clobber
 
       - name: Write summary
         env:
